@@ -1,0 +1,90 @@
+name: ZIP2DESKTOP Windows Cloud Build
+run-name: ZIP2DESKTOP Build ${{ inputs.build_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: Unique ZIP2DESKTOP build identifier
+        required: true
+        type: string
+      release_id:
+        description: Staging GitHub Release ID containing payload.zip
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build-windows-app:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout builder templates
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Download build payload from staging storage
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force -Path work-payload | Out-Null
+          node -e "
+            const fs = require('fs');
+            (async () => {
+              const token = process.env.GH_TOKEN;
+              const headers = {
+                Authorization: 'Bearer ' + token,
+                Accept: 'application/vnd.github+json',
+                'X-GitHub-Api-Version': '2022-11-28',
+                'User-Agent': 'ZIP2DESKTOP-Runner'
+              };
+              const relRes = await fetch('https://api.github.com/repos/${{ github.repository }}/releases/${{ inputs.release_id }}', { headers });
+              if (!relRes.ok) throw new Error('Failed to fetch staging release: ' + relRes.status + ' ' + await relRes.text());
+              const rel = await relRes.json();
+              const asset = (rel.assets || []).find(a => a.name === 'payload.zip');
+              if (!asset) throw new Error('Staging payload.zip asset not found on release ${{ inputs.release_id }}');
+              const dlRes = await fetch(asset.url, { headers: { ...headers, Accept: 'application/octet-stream' } });
+              if (!dlRes.ok) throw new Error('Failed to download payload.zip: ' + dlRes.status);
+              const buf = Buffer.from(await dlRes.arrayBuffer());
+              fs.writeFileSync('work-payload/payload.zip', buf);
+              console.log('Downloaded payload.zip:', buf.length, 'bytes');
+            })().catch(e => { console.error(e); process.exit(1); });
+          "
+          Expand-Archive -Path work-payload/payload.zip -DestinationPath work-payload/extracted -Force
+
+      - name: Install cloud worker helper packages
+        run: |
+          New-Item -ItemType Directory -Force -Path work-tools | Out-Null
+          cd work-tools
+          npm init -y
+          npm install jszip@3.10.1 png-to-ico@2.1.8 electron@33.2.0 electron-builder@25.1.8
+
+      - name: Analysing Project
+        run: node .github/scripts/cloud-win-build.mjs analyze
+
+      - name: Installing Dependencies
+        run: node .github/scripts/cloud-win-build.mjs install
+
+      - name: Building Website
+        run: node .github/scripts/cloud-win-build.mjs build-web
+
+      - name: Packaging Windows Application
+        run: node .github/scripts/cloud-win-build.mjs package-electron
+
+      - name: Verifying Installer
+        run: node .github/scripts/cloud-win-build.mjs verify
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zip2desktop-output-${{ inputs.build_id }}
+          path: work-output/*
+          if-no-files-found: error
+          retention-days: 7
