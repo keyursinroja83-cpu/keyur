@@ -1,0 +1,46 @@
+name: Build ZIP2DESKTOP Windows Installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  package-zip2desktop:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install desktop shell dependencies
+        working-directory: desktop-app
+        run: npm install
+
+      - name: Build ZIP2DESKTOP Setup.exe
+        run: npm run desktop:build:win
+
+      - name: Verify ZIP2DESKTOP Setup.exe
+        run: |
+          $exe = Get-ChildItem -Path "desktop-app/dist-installer/*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "ZIP2DESKTOP Setup.exe was not generated." }
+          if ($exe.Length -lt 10000000) { throw "Generated installer size is unexpectedly small: $($exe.Length)" }
+          Write-Host "Verified installer: $($exe.Name) ($($exe.Length) bytes)"
+
+      - name: Upload ZIP2DESKTOP Setup Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZIP2DESKTOP-Setup-Windows-x64
+          path: desktop-app/dist-installer/*.exe
+          if-no-files-found: error
