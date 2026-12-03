@@ -103,6 +103,18 @@ function stepInstall() {
     console.log('Static/pre-built project detected; skipping npm install.');
     return;
   }
+  if (pm === 'npm') {
+    const first = spawnSync('npm', ['install', '--no-audit', '--no-fund'], {
+      cwd: SOURCE_DIR,
+      stdio: 'inherit',
+      shell: process.platform === 'win32',
+    });
+    if (first.status !== 0) {
+      console.warn('Standard npm install failed (possible peer dependency conflict). Retrying with --legacy-peer-deps...');
+      runCmd('npm', ['install', '--legacy-peer-deps', '--no-audit', '--no-fund'], SOURCE_DIR);
+    }
+    return;
+  }
   runCmd(pm, ['install'], SOURCE_DIR);
 }
 
